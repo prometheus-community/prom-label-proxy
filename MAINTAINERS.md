@@ -1,4 +1,4 @@
-# Maintainers
+<!-- Generated from https://github.com/prometheus/org-infra/blob/main/team-members.yaml; edit the catalog instead. -->
 
-* Lucas Servén Marín (lserven@gmail.com / @squat)
-* Simon Pasquier (pasquier.simon@gmail.com / @simonpasquier)
+* Simon Pasquier <pasquier.simon@gmail.com> @simonpasquier
+* Lucas Servén Marín <lserven@gmail.com> @squat
