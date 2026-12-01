@@ -454,7 +454,7 @@ func NewRoutes(upstream *url.URL, label string, extractLabeler ExtractLabeler, o
 	}
 
 	if opt.enableWriteAPI {
-		errs.Add(mux.Handle("/api/v1/write", r.el.ExtractLabel(enforceMethods(r.write, "POST"))))
+		errs.Add(mux.Handle("/api/v1/write", r.el.ExtractLabel(enforceMethods(assertSingleLabelValue(r.write), "POST"))))
 	}
 
 	errs.Add(

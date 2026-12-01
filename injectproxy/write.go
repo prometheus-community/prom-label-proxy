@@ -20,7 +20,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/golang/snappy"
@@ -37,57 +36,73 @@ const (
 	writeV2ProtoMessage = "io.prometheus.write.v2.Request"
 )
 
-var errBadWriteRequest = errors.New("bad remote write request")
+// writeError is an error that carries the HTTP status code to return to the
+// client.
+type writeError struct {
+	status int
+	msg    string
+}
+
+func (e *writeError) Error() string { return e.msg }
+
+func newWriteError(status int, format string, args ...any) *writeError {
+	return &writeError{status: status, msg: fmt.Sprintf(format, args...)}
+}
+
+func badWriteRequest(format string, args ...any) *writeError {
+	return newWriteError(http.StatusBadRequest, "bad remote write request: "+format, args...)
+}
 
 // write enforces the label on every series of a Prometheus remote write
 // request (both the 1.0 and 2.0 specification) before forwarding it upstream.
+// The route is only registered when regex matching is disabled and it is
+// wrapped by assertSingleLabelValue.
 func (r *routes) write(w http.ResponseWriter, req *http.Request) {
-	if r.regexMatch {
-		prometheusAPIError(w, "the remote write endpoint can't be used with regex matching of the label value", http.StatusBadRequest)
-		return
-	}
-	values := MustLabelValues(req.Context())
-	if len(values) != 1 {
-		prometheusAPIError(w, "the remote write endpoint requires exactly one label value", http.StatusBadRequest)
-		return
-	}
-	value := values[0]
-	if value == "" {
-		prometheusAPIError(w, "the label value for the remote write endpoint can't be empty", http.StatusBadRequest)
+	body, err := r.enforceWrite(w, req, MustLabelValue(req.Context()))
+	if err != nil {
+		status := http.StatusBadRequest
+		var we *writeError
+		if errors.As(err, &we) {
+			status = we.status
+		}
+		prometheusAPIError(w, err.Error(), status)
 		return
 	}
 
-	proto, status, err := writeMessageType(req)
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.ContentLength = int64(len(body))
+	req.Header.Set("Content-Encoding", "snappy")
+	r.handler.ServeHTTP(w, req)
+}
+
+// enforceWrite reads the request body and returns it with the label enforced,
+// compressed with snappy.
+func (r *routes) enforceWrite(w http.ResponseWriter, req *http.Request, value string) ([]byte, error) {
+	proto, err := writeMessageType(req)
 	if err != nil {
-		prometheusAPIError(w, err.Error(), status)
-		return
+		return nil, err
 	}
 
 	compressed, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxWriteBodyBytes))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			prometheusAPIError(w, fmt.Sprintf("the request body is larger than %d bytes", maxWriteBodyBytes), http.StatusRequestEntityTooLarge)
-			return
+			return nil, newWriteError(http.StatusRequestEntityTooLarge, "the request body is larger than %d bytes", maxWriteBodyBytes)
 		}
-		prometheusAPIError(w, fmt.Sprintf("failed to read the request body: %v", err), http.StatusBadRequest)
-		return
+		return nil, newWriteError(http.StatusBadRequest, "failed to read the request body: %v", err)
 	}
 	_ = req.Body.Close()
 
 	size, err := snappy.DecodedLen(compressed)
 	if err != nil {
-		prometheusAPIError(w, fmt.Sprintf("failed to decompress the request body: %v", err), http.StatusBadRequest)
-		return
+		return nil, newWriteError(http.StatusBadRequest, "failed to decompress the request body: %v", err)
 	}
 	if size > maxWriteBodyBytes {
-		prometheusAPIError(w, fmt.Sprintf("the decompressed request body is larger than %d bytes", maxWriteBodyBytes), http.StatusRequestEntityTooLarge)
-		return
+		return nil, newWriteError(http.StatusRequestEntityTooLarge, "the decompressed request body is larger than %d bytes", maxWriteBodyBytes)
 	}
 	raw, err := snappy.Decode(nil, compressed)
 	if err != nil {
-		prometheusAPIError(w, fmt.Sprintf("failed to decompress the request body: %v", err), http.StatusBadRequest)
-		return
+		return nil, newWriteError(http.StatusBadRequest, "failed to decompress the request body: %v", err)
 	}
 
 	var out []byte
@@ -98,49 +113,42 @@ func (r *routes) write(w http.ResponseWriter, req *http.Request) {
 		out, err = r.enforceWriteV1(raw, value)
 	}
 	if err != nil {
-		prometheusAPIError(w, err.Error(), http.StatusBadRequest)
-		return
+		return nil, err
 	}
-
-	body := snappy.Encode(nil, out)
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	req.ContentLength = int64(len(body))
-	req.Header.Set("Content-Length", strconv.Itoa(len(body)))
-	req.Header.Set("Content-Encoding", "snappy")
-	r.handler.ServeHTTP(w, req)
+	return snappy.Encode(nil, out), nil
 }
 
 // writeMessageType validates the content headers and returns the protobuf
 // message name carried by the request.
-func writeMessageType(req *http.Request) (string, int, error) {
+func writeMessageType(req *http.Request) (string, error) {
 	if enc := req.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "snappy") {
-		return "", http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content encoding %q, only snappy is supported", enc)
+		return "", newWriteError(http.StatusUnsupportedMediaType, "unsupported content encoding %q, only snappy is supported", enc)
 	}
 
 	// An absent Content-Type is accepted and read as a 1.0 request, as
 	// Prometheus does.
 	ct := req.Header.Get("Content-Type")
 	if ct == "" {
-		return writeV1ProtoMessage, 0, nil
+		return writeV1ProtoMessage, nil
 	}
 	mt, params, err := mime.ParseMediaType(ct)
 	if err != nil || mt != "application/x-protobuf" {
-		return "", http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q, application/x-protobuf is required", ct)
+		return "", newWriteError(http.StatusUnsupportedMediaType, "unsupported content type %q, application/x-protobuf is required", ct)
 	}
 	switch p := params["proto"]; p {
 	case "", writeV1ProtoMessage:
-		return writeV1ProtoMessage, 0, nil
+		return writeV1ProtoMessage, nil
 	case writeV2ProtoMessage:
-		return writeV2ProtoMessage, 0, nil
+		return writeV2ProtoMessage, nil
 	default:
-		return "", http.StatusUnsupportedMediaType, fmt.Errorf("unsupported protobuf message %q", p)
+		return "", newWriteError(http.StatusUnsupportedMediaType, "unsupported protobuf message %q", p)
 	}
 }
 
 func (r *routes) enforceWriteV1(raw []byte, value string) ([]byte, error) {
 	var wr prompb.WriteRequest
 	if err := wr.Unmarshal(raw); err != nil {
-		return nil, fmt.Errorf("failed to decode the write request: %w", err)
+		return nil, badWriteRequest("failed to decode the write request: %v", err)
 	}
 	for i := range wr.Timeseries {
 		ts := &wr.Timeseries[i]
@@ -152,7 +160,7 @@ func (r *routes) enforceWriteV1(raw []byte, value string) ([]byte, error) {
 			}
 			if lbls[j].Value != value {
 				if r.errorOnReplace {
-					return nil, fmt.Errorf("%w: series has the %q label with value %q instead of %q", errBadWriteRequest, r.label, lbls[j].Value, value)
+					return nil, badWriteRequest("series has the %q label with value %q instead of %q", r.label, lbls[j].Value, value)
 				}
 				lbls[j].Value = value
 			}
@@ -181,13 +189,13 @@ func (r *routes) enforceWriteV1(raw []byte, value string) ([]byte, error) {
 func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 	var wr writev2.Request
 	if err := wr.Unmarshal(raw); err != nil {
-		return nil, fmt.Errorf("failed to decode the write request: %w", err)
+		return nil, badWriteRequest("failed to decode the write request: %v", err)
 	}
 	if len(wr.Timeseries) == 0 {
 		return wr.Marshal()
 	}
 	if len(wr.Symbols) == 0 || wr.Symbols[0] != "" {
-		return nil, fmt.Errorf("%w: the first symbol must be the empty string", errBadWriteRequest)
+		return nil, badWriteRequest("the first symbol must be the empty string")
 	}
 
 	// Reuse symbols that are already in the table and append the others.
@@ -201,24 +209,27 @@ func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 			valueRef, valueFound = uint32(i), true
 		}
 	}
+	// The new symbols are appended once every series has been checked, so
+	// that the references are validated against the table that was sent.
 	if !nameFound {
 		nameRef = uint32(len(wr.Symbols))
-		wr.Symbols = append(wr.Symbols, r.label)
 	}
 	if !valueFound {
 		valueRef = uint32(len(wr.Symbols))
-		wr.Symbols = append(wr.Symbols, value)
+		if !nameFound {
+			valueRef++
+		}
 	}
 
 	for i := range wr.Timeseries {
 		ts := &wr.Timeseries[i]
 		refs := ts.LabelsRefs
 		if len(refs)%2 != 0 {
-			return nil, fmt.Errorf("%w: series %d has an odd number of label references", errBadWriteRequest, i)
+			return nil, badWriteRequest("series %d has an odd number of label references", i)
 		}
 		for _, ref := range refs {
-			if int(ref) >= len(wr.Symbols) {
-				return nil, fmt.Errorf("%w: series %d references symbol %d outside of the symbols table", errBadWriteRequest, i, ref)
+			if uint64(ref) >= uint64(len(wr.Symbols)) {
+				return nil, badWriteRequest("series %d references symbol %d outside of the symbols table", i, ref)
 			}
 		}
 
@@ -234,7 +245,7 @@ func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 			}
 			if got := wr.Symbols[refs[j+1]]; got != value {
 				if r.errorOnReplace {
-					return nil, fmt.Errorf("%w: series has the %q label with value %q instead of %q", errBadWriteRequest, r.label, got, value)
+					return nil, badWriteRequest("series has the %q label with value %q instead of %q", r.label, got, value)
 				}
 				refs[j+1] = valueRef
 			}
@@ -248,6 +259,13 @@ func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 		copy(refs[pos+2:], refs[pos:])
 		refs[pos], refs[pos+1] = nameRef, valueRef
 		ts.LabelsRefs = refs
+	}
+
+	if !nameFound {
+		wr.Symbols = append(wr.Symbols, r.label)
+	}
+	if !valueFound {
+		wr.Symbols = append(wr.Symbols, value)
 	}
 	return wr.Marshal()
 }

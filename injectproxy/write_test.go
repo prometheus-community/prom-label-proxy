@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -432,6 +433,24 @@ func TestWriteV2Invalid(t *testing.T) {
 			req:  &writev2.Request{Symbols: []string{"", "a"}, Timeseries: []writev2.TimeSeries{{LabelsRefs: []uint32{1, 9}}}},
 		},
 		{
+			// The label name and value are appended to the table, which must
+			// not make the references that follow the sent table valid.
+			name: "reference one past the table",
+			req:  &writev2.Request{Symbols: []string{"", "a"}, Timeseries: []writev2.TimeSeries{{LabelsRefs: []uint32{1, 2}}}},
+		},
+		{
+			name: "reference two past the table",
+			req:  &writev2.Request{Symbols: []string{"", "a"}, Timeseries: []writev2.TimeSeries{{LabelsRefs: []uint32{1, 3}}}},
+		},
+		{
+			name: "reference above the maximum int32",
+			req:  &writev2.Request{Symbols: []string{"", "a"}, Timeseries: []writev2.TimeSeries{{LabelsRefs: []uint32{1, math.MaxInt32 + 1}}}},
+		},
+		{
+			name: "reference at the maximum uint32",
+			req:  &writev2.Request{Symbols: []string{"", "a"}, Timeseries: []writev2.TimeSeries{{LabelsRefs: []uint32{math.MaxUint32, 1}}}},
+		},
+		{
 			name: "first symbol is not empty",
 			req:  &writev2.Request{Symbols: []string{"a", "b"}, Timeseries: []writev2.TimeSeries{{LabelsRefs: []uint32{0, 1}}}},
 		},
@@ -495,7 +514,7 @@ func TestWriteRejectedRequests(t *testing.T) {
 			target:      "http://prometheus.example.com/api/v1/write?namespace=ns1&namespace=ns2",
 			contentType: contentTypeV1,
 			body:        validV1,
-			status:      http.StatusBadRequest,
+			status:      http.StatusUnprocessableEntity,
 		},
 		{
 			name:        "unsupported content encoding",
@@ -615,11 +634,11 @@ func TestWriteWithStaticLabelValues(t *testing.T) {
 
 	body := encodeV1(t, &prompb.WriteRequest{Timeseries: []prompb.TimeSeries{v1Series("__name__", "up")}})
 	resp := doWrite(t, r, "http://prometheus.example.com/api/v1/write", contentTypeV1, body)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, resp.StatusCode)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected status %d, got %d", http.StatusUnprocessableEntity, resp.StatusCode)
 	}
 	b, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(b), "exactly one label value") {
+	if !strings.Contains(string(b), "Multiple label matchers not supported") {
 		t.Fatalf("unexpected error: %s", b)
 	}
 }
