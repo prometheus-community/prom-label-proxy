@@ -677,6 +677,7 @@ func (r *routes) query(w http.ResponseWriter, req *http.Request) {
 	if req.Method == http.MethodPost {
 		if err := req.ParseForm(); err != nil {
 			prometheusAPIError(w, req, err.Error(), http.StatusBadRequest)
+			return
 		}
 		q, found2, err = enforceQueryValues(e, req.PostForm)
 		if err != nil {
