@@ -154,7 +154,7 @@ func (r *routes) enforceWriteV1(raw []byte, value string) ([]byte, error) {
 		ts := &wr.Timeseries[i]
 		lbls := ts.Labels
 		replaced := false
-		for j := 0; j < len(lbls); j++ {
+		for j := range lbls {
 			if lbls[j].Name != r.label {
 				continue
 			}
@@ -164,7 +164,10 @@ func (r *routes) enforceWriteV1(raw []byte, value string) ([]byte, error) {
 				}
 				lbls[j].Value = value
 			}
+			// Label names are unique in a series, so there is nothing left
+			// to check.
 			replaced = true
+			break
 		}
 		if replaced {
 			continue
@@ -214,11 +217,16 @@ func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 	if !nameFound {
 		nameRef = uint32(len(wr.Symbols))
 	}
-	if !valueFound {
+	// When the label name and value are the same string they share a symbol.
+	appendValue := !valueFound
+	switch {
+	case valueFound:
+	case value == r.label:
+		valueRef, appendValue = nameRef, false
+	case nameFound:
 		valueRef = uint32(len(wr.Symbols))
-		if !nameFound {
-			valueRef++
-		}
+	default:
+		valueRef = uint32(len(wr.Symbols)) + 1
 	}
 
 	for i := range wr.Timeseries {
@@ -249,7 +257,10 @@ func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 				}
 				refs[j+1] = valueRef
 			}
+			// Label names are unique in a series, so there is nothing left
+			// to check.
 			replaced = true
+			break
 		}
 		if replaced {
 			continue
@@ -264,7 +275,7 @@ func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 	if !nameFound {
 		wr.Symbols = append(wr.Symbols, r.label)
 	}
-	if !valueFound {
+	if appendValue {
 		wr.Symbols = append(wr.Symbols, value)
 	}
 	return wr.Marshal()

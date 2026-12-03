@@ -419,6 +419,45 @@ func TestWriteV2SharedSymbols(t *testing.T) {
 	}
 }
 
+func TestWriteV2LabelNameEqualsValue(t *testing.T) {
+	// A label whose name and value are the same string must share a symbol.
+	var c writeCapture
+	m := newWriteUpstream(&c)
+	defer m.Close()
+
+	r, err := NewRoutes(m.url, proxyLabel, HTTPFormEnforcer{ParameterName: proxyLabel}, WithEnabledWriteAPI())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	in := v2Request([]string{"__name__", "a"}, []string{"__name__", "b", "zone", "z"})
+	target := "http://prometheus.example.com/api/v1/write?" + proxyLabel + "=" + proxyLabel
+	resp := doWrite(t, r, target, contentTypeV2, encodeV2(t, in))
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("expected status %d, got %d", http.StatusNoContent, resp.StatusCode)
+	}
+
+	var got writev2.Request
+	if err := got.Unmarshal(decodeCaptured(t, &c)); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, s := range got.Symbols {
+		counts[s]++
+	}
+	if counts[proxyLabel] != 1 {
+		t.Fatalf("the label name and value must share one symbol, got %v", counts)
+	}
+	for i, want := range [][]string{
+		{"__name__", "a", proxyLabel, proxyLabel},
+		{"__name__", "b", proxyLabel, proxyLabel, "zone", "z"},
+	} {
+		if lbls := v2Labels(t, &got, i); !reflect.DeepEqual(lbls, want) {
+			t.Fatalf("series %d: expected labels %v, got %v", i, want, lbls)
+		}
+	}
+}
+
 func TestWriteV2Invalid(t *testing.T) {
 	for _, tc := range []struct {
 		name string
