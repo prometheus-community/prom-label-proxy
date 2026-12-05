@@ -75,6 +75,7 @@ func main() {
 		label                           string
 		labelValues                     arrayFlags
 		enableLabelAPIs                 bool
+		enableRemoteWrite               bool
 		unsafePassthroughPaths          string // Comma-delimited string.
 		insecureSkipVerify              bool
 		errorOnReplace                  bool
@@ -106,6 +107,7 @@ func main() {
 	flagset.BoolVar(&enableLabelAPIs, "enable-label-apis", false, "When specified proxy allows to inject label to label APIs like /api/v1/labels and /api/v1/label/<name>/values. "+
 		"NOTE: Enable with care because filtering by matcher is not implemented in older versions of Prometheus (>= v2.24.0 required) and Thanos (>= v0.18.0 required, >= v0.23.0 recommended). If enabled and "+
 		"any labels endpoint does not support selectors, the injected matcher will have no effect.")
+	flagset.BoolVar(&enableRemoteWrite, "enable-remote-write", false, "When specified, the proxy serves the Prometheus remote write endpoint /api/v1/write (1.0 and 2.0 specifications) and injects the label in every series. It requires a single, non-regex label value.")
 	flagset.StringVar(&unsafePassthroughPaths, "unsafe-passthrough-paths", "", "Comma delimited allow list of exact HTTP path segments that should be allowed to hit upstream URL without any enforcement. "+
 		"This option is checked after Prometheus APIs, you cannot override enforced API endpoints to be not enforced with this option. Use carefully as it can easily cause a data leak if the provided path is an important "+
 		"API (like /api/v1/configuration) which isn't enforced by prom-label-proxy. NOTE: \"all\" matching paths like \"/\" or \"\" and regex are not allowed.")
@@ -206,6 +208,9 @@ func main() {
 		opts = append(opts, injectproxy.WithUpstreamServerName(upstreamServerName))
 	}
 
+	if enableRemoteWrite {
+		opts = append(opts, injectproxy.WithEnabledWriteAPI())
+	}
 	if enableLabelAPIs {
 		opts = append(opts, injectproxy.WithEnabledLabelsAPI())
 	}
