@@ -201,33 +201,9 @@ func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 		return nil, badWriteRequest("the first symbol must be the empty string")
 	}
 
-	// Reuse symbols that are already in the table and append the others.
-	var nameRef, valueRef uint32
-	var nameFound, valueFound bool
-	for i, s := range wr.Symbols {
-		if s == r.label {
-			nameRef, nameFound = uint32(i), true
-		}
-		if s == value {
-			valueRef, valueFound = uint32(i), true
-		}
-	}
 	// The new symbols are appended once every series has been checked, so
 	// that the references are validated against the table that was sent.
-	if !nameFound {
-		nameRef = uint32(len(wr.Symbols))
-	}
-	// When the label name and value are the same string they share a symbol.
-	appendValue := !valueFound
-	switch {
-	case valueFound:
-	case value == r.label:
-		valueRef, appendValue = nameRef, false
-	case nameFound:
-		valueRef = uint32(len(wr.Symbols))
-	default:
-		valueRef = uint32(len(wr.Symbols)) + 1
-	}
+	nameRef, valueRef, newSymbols := resolveLabelSymbols(wr.Symbols, r.label, value)
 
 	for i := range wr.Timeseries {
 		ts := &wr.Timeseries[i]
@@ -272,11 +248,28 @@ func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 		ts.LabelsRefs = refs
 	}
 
-	if !nameFound {
-		wr.Symbols = append(wr.Symbols, r.label)
-	}
-	if appendValue {
-		wr.Symbols = append(wr.Symbols, value)
-	}
+	wr.Symbols = append(wr.Symbols, newSymbols...)
 	return wr.Marshal()
+}
+
+// resolveLabelSymbols returns the symbol references to use for a label name and
+// value. Strings that are already in the table are reused, the others get the
+// references they will have once newSymbols is appended to it. A name and value
+// that are the same string share a single symbol.
+func resolveLabelSymbols(symbols []string, name, value string) (nameRef, valueRef uint32, newSymbols []string) {
+	ref := func(s string) uint32 {
+		for i, sym := range symbols {
+			if sym == s {
+				return uint32(i)
+			}
+		}
+		newSymbols = append(newSymbols, s)
+		return uint32(len(symbols) + len(newSymbols) - 1)
+	}
+
+	nameRef = ref(name)
+	if value == name {
+		return nameRef, nameRef, newSymbols
+	}
+	return nameRef, ref(value), newSymbols
 }
