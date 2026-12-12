@@ -1486,3 +1486,18 @@ func TestStaticLabelEnforcerConcurrentRequests(t *testing.T) {
 		t.Fatalf("expected the configured label values to be left as is, got %v", sle)
 	}
 }
+
+func TestStaticLabelEnforcerSortedValuesNotCopied(t *testing.T) {
+	sle := StaticLabelEnforcer{"a", "b"}
+	handler := sle.ExtractLabel(func(w http.ResponseWriter, r *http.Request) {
+		got := MustLabelValues(r.Context())
+		if !reflect.DeepEqual(got, []string{"a", "b"}) {
+			t.Fatalf("expected label values [a b], got %v", got)
+		}
+		if &got[0] != &sle[0] {
+			t.Error("expected the sorted label values to be used without a copy")
+		}
+	})
+
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+}
