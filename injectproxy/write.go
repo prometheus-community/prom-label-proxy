@@ -65,7 +65,7 @@ func (r *routes) write(w http.ResponseWriter, req *http.Request) {
 		if errors.As(err, &we) {
 			status = we.status
 		}
-		prometheusAPIError(w, err.Error(), status)
+		prometheusAPIError(w, req, err.Error(), status)
 		return
 	}
 
