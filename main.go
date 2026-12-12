@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -268,6 +269,8 @@ func main() {
 	var extractLabeler injectproxy.ExtractLabeler
 	switch {
 	case len(labelValues) > 0:
+		// Sort once so that requests don't need to sort or copy the values.
+		slices.Sort(labelValues)
 		extractLabeler = injectproxy.StaticLabelEnforcer(labelValues)
 	case queryParam != "":
 		extractLabeler = injectproxy.HTTPFormEnforcer{ParameterName: queryParam, QueryOnly: queryParamOnly}

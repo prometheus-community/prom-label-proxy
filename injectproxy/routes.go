@@ -28,7 +28,6 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -611,8 +610,6 @@ func MustLabelValues(ctx context.Context) []string {
 		panic("empty keyLabel value in the context")
 	}
 
-	sort.Strings(labels)
-
 	return labels
 }
 
@@ -635,7 +632,15 @@ func labelValuesToRegexpString(labelValues []string) string {
 }
 
 // WithLabelValues stores labels in the given context.
+//
+// The values are kept in alphabetical order. A slice that is already sorted
+// is stored as is, otherwise a sorted copy is stored so that a slice shared
+// between requests (e.g. StaticLabelEnforcer) is never modified.
 func WithLabelValues(ctx context.Context, labels []string) context.Context {
+	if !slices.IsSorted(labels) {
+		labels = slices.Sorted(slices.Values(labels))
+	}
+
 	return context.WithValue(ctx, keyLabel, labels)
 }
 
