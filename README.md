@@ -62,6 +62,10 @@ When started with the `-enable-label-apis` flag, the application can also proxy 
 * `/api/v1/labels` for GET and POST methods (Prometheus/Thanos)
 * `/api/v1/label/<name>/values` for GET method (Prometheus/Thanos)
 
+When started with the `-enable-remote-write` flag, the application can also proxy the remote write endpoint:
+
+* `/api/v1/write` for POST method (Prometheus remote write 1.0 and 2.0)
+
 You can run `prom-label-proxy` to enforce the value of the `tenant` label
 provided in the client's request via the `tenant` HTTP query/form parameter:
 
@@ -225,6 +229,23 @@ Similar to query endpoint, for metadata endpoints `/api/v1/series`, `/api/v1/lab
 NOTE: When the `/api/v1/labels` and `/api/v1/label/<name>/values` endpoints were added to `prom-label-proxy`, the Prometheus and Thanos endpoints didn't support the `match[]` parameter hence the `prom-label-proxy` labels endpoints are disabled by default. Use the `-enable-label-apis` flag to enable with care. Ensure that the upstream endpoints support label selectors:
 * Prometheus >= [2.24.0](https://github.com/prometheus/prometheus/releases/tag/v2.24.0)
 * Thanos >= [v0.18.0](https://github.com/thanos-io/thanos/releases/tag/v0.18.0) at least, >= [0.23.0](https://github.com/thanos-io/thanos/releases/tag/v0.23.0) recommended for better performances.
+
+### Remote write endpoint
+
+When `-enable-remote-write` is set, the proxy decodes the remote write request, adds the label to every series and forwards the re-encoded request to the upstream. A series that already carries the label with another value gets the enforced value, or the whole request is rejected with a 400 if `-error-on-replace` is set. Both the 1.0 (`prometheus.WriteRequest`) and the 2.0 (`io.prometheus.write.v2.Request`) message types are supported, selected with the `proto` parameter of the `Content-Type` header as Prometheus does. Only snappy compressed bodies are accepted, up to 32 MiB compressed and 32 MiB uncompressed.
+
+A write can only carry a single label value, so the endpoint can't be combined with `-regex-match` and rejects requests that resolve to more than one value. For example:
+
+```
+prom-label-proxy \
+   -query-param tenant \
+   -label tenant \
+   -upstream http://demo.do.prometheus.io:9090 \
+   -insecure-listen-address 127.0.0.1:8080 \
+   -enable-remote-write
+```
+
+Prometheus can then push to `http://127.0.0.1:8080/api/v1/write?tenant=team-a`.
 
 ### Rules endpoint
 
