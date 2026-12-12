@@ -822,7 +822,6 @@ func (r *routes) injectMatcher(q url.Values, matcher *labels.Matcher) error {
 
 	// Inject label into existing matchers.
 	p := parser.NewParser(r.parserOpts)
-	e := NewPromQLEnforcerWithOptions(r.errorOnReplace, r.parserOpts, matcher)
 	for i, m := range matchers {
 		ms, err := p.ParseMetricSelector(m)
 		if err != nil {
@@ -832,8 +831,13 @@ func (r *routes) injectMatcher(q url.Values, matcher *labels.Matcher) error {
 		if r.errorOnReplace {
 			// Reject selectors that conflict with the enforced matcher, as
 			// the query endpoints do.
-			if _, err := e.EnforceMatchers(ms); err != nil {
-				return err
+			for _, m := range ms {
+				if m.Name != matcher.Name {
+					continue
+				}
+				if err := checkConflictingMatcher(matcher, m); err != nil {
+					return err
+				}
 			}
 		}
 

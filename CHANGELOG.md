@@ -1,5 +1,6 @@
 ## Unreleased
 
+* [CHANGE] `-error-on-replace` now also applies to the `match[]` parameters of the `/api/v1/series`, `/api/v1/labels`, `/api/v1/label/<name>/values` and `/federate` endpoints, and of `/api/v1/rules` when `-enable-label-matchers-for-rules-api` is set. A conflicting matcher on these endpoints used to be forwarded along with the enforced one and now returns a 400 error. #457
 * [CHANGE] Arithmetic for durations and extended range selectors in PromQL expressions are now always enabled with no way to disable them (matching with Prometheus >= v3.16.0). The `-enable-promql-duration-expression-parsing` and `-enable-promql-extended-range-selectors` flags are deprecated and will be removed in a future version. #454
 * [BUGFIX] Return a 400 error instead of an empty 200 response when a `match[]` parameter in the POST body of the `/api/v1/series` and `/api/v1/labels` endpoints can't be parsed.
 

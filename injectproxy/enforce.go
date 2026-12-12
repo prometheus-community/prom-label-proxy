@@ -184,101 +184,8 @@ func (ms PromQLEnforcer) EnforceMatchers(targets []*labels.Matcher) ([]*labels.M
 		}
 
 		if ms.errorOnReplace {
-			var ok bool
-
-			// Ensure that the expression's matcher combined with the
-			// enforced matchers can return some result. If the combined
-			// matchers return no result, the function returns an error.
-			//
-			// For instance, when the enforced matcher is 'tenant="bar"':
-			// * and the expression's selector is 'tenant="foo"' then the
-			// result is always empty.
-			// * and the expression's selector is 'tenant!="foo"' then the
-			// matchers don't conflict.
-			switch matcher.Type {
-
-			case labels.MatchEqual:
-				switch target.Type {
-				case labels.MatchEqual:
-					ok = matcher.Value == target.Value
-				case labels.MatchNotEqual:
-					ok = matcher.Value != target.Value
-				case labels.MatchRegexp:
-					ok = target.Matches(matcher.Value)
-				case labels.MatchNotRegexp:
-					ok = target.Matches(matcher.Value)
-				}
-
-			case labels.MatchNotEqual:
-				switch target.Type {
-				case labels.MatchEqual:
-					ok = target.Value == "" || matcher.Matches(target.Value)
-				case labels.MatchNotEqual:
-					ok = true
-				case labels.MatchRegexp:
-					frm, _ := labels.NewFastRegexMatcher(target.Value)
-					ok = (frm == nil || len(frm.SetMatches()) == 0)
-					if !ok {
-						for _, sm := range frm.SetMatches() {
-							if sm != matcher.Value {
-								ok = true
-								break
-							}
-						}
-					}
-				case labels.MatchNotRegexp:
-					ok = true
-				}
-
-			case labels.MatchRegexp:
-				frm, _ := labels.NewFastRegexMatcher(matcher.Value)
-				switch target.Type {
-				case labels.MatchEqual:
-					ok = matcher.Matches(target.Value)
-				case labels.MatchNotEqual:
-					if frm != nil {
-						if slices.ContainsFunc(frm.SetMatches(), target.Matches) {
-							ok = true
-						}
-					}
-					ok = ok || (target.Value == "" && !matcher.Matches(""))
-				case labels.MatchRegexp:
-					if frm != nil {
-						if slices.ContainsFunc(frm.SetMatches(), target.Matches) {
-							ok = true
-						}
-					}
-				case labels.MatchNotRegexp:
-					if frm != nil {
-						if slices.ContainsFunc(frm.SetMatches(), target.Matches) {
-							ok = true
-						}
-					}
-					ok = ok || (target.Value == "" && !matcher.Matches(""))
-				}
-
-			case labels.MatchNotRegexp:
-				switch target.Type {
-				case labels.MatchEqual:
-					ok = target.Value != "" || !matcher.Matches("")
-				case labels.MatchNotEqual:
-					ok = true
-				case labels.MatchRegexp:
-					frm, _ := labels.NewFastRegexMatcher(target.Value)
-					if frm != nil {
-						if slices.ContainsFunc(frm.SetMatches(), matcher.Matches) {
-							ok = true
-						}
-					}
-					ok = ok && (target.Value != "" || !matcher.Matches(""))
-					ok = ok && target.Value != matcher.Value
-				case labels.MatchNotRegexp:
-					ok = true
-				}
-			}
-
-			if !ok {
-				return res, fmt.Errorf("%w: label matcher %q conflicts with injected matcher %q", ErrIllegalLabelMatcher, target.String(), matcher.String())
+			if err := checkConflictingMatcher(matcher, target); err != nil {
+				return res, err
 			}
 		}
 
@@ -300,6 +207,110 @@ func (ms PromQLEnforcer) EnforceMatchers(targets []*labels.Matcher) ([]*labels.M
 	}
 
 	return res, nil
+}
+
+// checkConflictingMatcher returns an error wrapping ErrIllegalLabelMatcher
+// when the enforced matcher and the target matcher (both for the same label
+// name) can't select any series together.
+func checkConflictingMatcher(matcher, target *labels.Matcher) error {
+	var ok bool
+
+	// Ensure that the expression's matcher combined with the
+	// enforced matchers can return some result. If the combined
+	// matchers return no result, the function returns an error.
+	//
+	// For instance, when the enforced matcher is 'tenant="bar"':
+	// * and the expression's selector is 'tenant="foo"' then the
+	// result is always empty.
+	// * and the expression's selector is 'tenant!="foo"' then the
+	// matchers don't conflict.
+	switch matcher.Type {
+
+	case labels.MatchEqual:
+		switch target.Type {
+		case labels.MatchEqual:
+			ok = matcher.Value == target.Value
+		case labels.MatchNotEqual:
+			ok = matcher.Value != target.Value
+		case labels.MatchRegexp:
+			ok = target.Matches(matcher.Value)
+		case labels.MatchNotRegexp:
+			ok = target.Matches(matcher.Value)
+		}
+
+	case labels.MatchNotEqual:
+		switch target.Type {
+		case labels.MatchEqual:
+			ok = target.Value == "" || matcher.Matches(target.Value)
+		case labels.MatchNotEqual:
+			ok = true
+		case labels.MatchRegexp:
+			frm, _ := labels.NewFastRegexMatcher(target.Value)
+			ok = (frm == nil || len(frm.SetMatches()) == 0)
+			if !ok {
+				for _, sm := range frm.SetMatches() {
+					if sm != matcher.Value {
+						ok = true
+						break
+					}
+				}
+			}
+		case labels.MatchNotRegexp:
+			ok = true
+		}
+
+	case labels.MatchRegexp:
+		frm, _ := labels.NewFastRegexMatcher(matcher.Value)
+		switch target.Type {
+		case labels.MatchEqual:
+			ok = matcher.Matches(target.Value)
+		case labels.MatchNotEqual:
+			if frm != nil {
+				if slices.ContainsFunc(frm.SetMatches(), target.Matches) {
+					ok = true
+				}
+			}
+			ok = ok || (target.Value == "" && !matcher.Matches(""))
+		case labels.MatchRegexp:
+			if frm != nil {
+				if slices.ContainsFunc(frm.SetMatches(), target.Matches) {
+					ok = true
+				}
+			}
+		case labels.MatchNotRegexp:
+			if frm != nil {
+				if slices.ContainsFunc(frm.SetMatches(), target.Matches) {
+					ok = true
+				}
+			}
+			ok = ok || (target.Value == "" && !matcher.Matches(""))
+		}
+
+	case labels.MatchNotRegexp:
+		switch target.Type {
+		case labels.MatchEqual:
+			ok = target.Value != "" || !matcher.Matches("")
+		case labels.MatchNotEqual:
+			ok = true
+		case labels.MatchRegexp:
+			frm, _ := labels.NewFastRegexMatcher(target.Value)
+			if frm != nil {
+				if slices.ContainsFunc(frm.SetMatches(), matcher.Matches) {
+					ok = true
+				}
+			}
+			ok = ok && (target.Value != "" || !matcher.Matches(""))
+			ok = ok && target.Value != matcher.Value
+		case labels.MatchNotRegexp:
+			ok = true
+		}
+	}
+
+	if !ok {
+		return fmt.Errorf("%w: label matcher %q conflicts with injected matcher %q", ErrIllegalLabelMatcher, target.String(), matcher.String())
+	}
+
+	return nil
 }
 
 func defaultParserOptions() parser.Options {
