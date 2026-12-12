@@ -824,3 +824,56 @@ func normalizeAPIResponse(t *testing.T, b []byte) string {
 
 	return string(out)
 }
+
+func TestRulesErrorOnReplace(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		match   string
+		expCode int
+	}{
+		{
+			name:    "conflicting matcher",
+			match:   `{namespace="other"}`,
+			expCode: http.StatusBadRequest,
+		},
+		{
+			name:    "matching matcher",
+			match:   `{namespace="ns1"}`,
+			expCode: http.StatusOK,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var called bool
+			m := newMockUpstream(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				called = true
+				w.Write([]byte(`{"status":"success","data":{"groups":[]}}`))
+			}))
+			defer m.Close()
+
+			r, err := NewRoutes(
+				m.url,
+				proxyLabel,
+				HTTPFormEnforcer{ParameterName: proxyLabel},
+				WithLabelMatchersForRulesAPI(),
+				WithErrorOnReplace(),
+			)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			q := url.Values{}
+			q.Set(proxyLabel, "ns1")
+			q.Set("match[]", tc.match)
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest("GET", "http://prometheus.example.com/api/v1/rules?"+q.Encode(), nil))
+
+			if got := w.Result().StatusCode; got != tc.expCode {
+				t.Fatalf("expected status code %d, got %d: %s", tc.expCode, got, w.Body.String())
+			}
+			if called != (tc.expCode == http.StatusOK) {
+				t.Fatalf("expected upstream called=%v, got %v", tc.expCode == http.StatusOK, called)
+			}
+		})
+	}
+}

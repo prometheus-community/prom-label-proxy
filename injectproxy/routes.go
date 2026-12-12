@@ -828,6 +828,19 @@ func (r *routes) injectMatcher(q url.Values, matcher *labels.Matcher) error {
 			return err
 		}
 
+		if r.errorOnReplace {
+			// Reject selectors that conflict with the enforced matcher, as
+			// the query endpoints do.
+			for _, m := range ms {
+				if m.Name != matcher.Name {
+					continue
+				}
+				if err := checkConflictingMatcher(matcher, m); err != nil {
+					return err
+				}
+			}
+		}
+
 		matchers[i] = matchersToString(append(ms, matcher)...)
 	}
 	q[matchersParam] = matchers
