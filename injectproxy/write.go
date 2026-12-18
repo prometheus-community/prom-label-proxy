@@ -158,16 +158,16 @@ func (r *routes) enforceWriteV1(raw []byte, value string) ([]byte, error) {
 			if lbls[j].Name != r.label {
 				continue
 			}
+			if replaced {
+				return nil, badWriteRequest("series has the %q label more than once", r.label)
+			}
 			if lbls[j].Value != value {
 				if r.errorOnReplace {
 					return nil, badWriteRequest("series has the %q label with value %q instead of %q", r.label, lbls[j].Value, value)
 				}
 				lbls[j].Value = value
 			}
-			// Label names are unique in a series, so there is nothing left
-			// to check.
 			replaced = true
-			break
 		}
 		if replaced {
 			continue
@@ -233,10 +233,13 @@ func (r *routes) enforceWriteV2(raw []byte, value string) ([]byte, error) {
 				}
 				refs[j+1] = valueRef
 			}
-			// Label names are unique in a series, so there is nothing left
-			// to check.
+			// Label names are unique in a series. A repeated enforced
+			// label would keep its second value past the enforcement, so
+			// the series is rejected.
+			if replaced {
+				return nil, badWriteRequest("series has the %q label more than once", r.label)
+			}
 			replaced = true
-			break
 		}
 		if replaced {
 			continue

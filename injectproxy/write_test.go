@@ -146,6 +146,22 @@ func TestWriteV1(t *testing.T) {
 			want: []string{"__name__", "up", "namespace", "ns1"},
 		},
 		{
+			name: "repeated label is rejected",
+			in:   []string{"__name__", "up", "namespace", "ns1", "namespace", "evil"},
+			fail: true,
+		},
+		{
+			name: "repeated label with the enforced value is rejected",
+			in:   []string{"__name__", "up", "namespace", "ns1", "namespace", "ns1"},
+			fail: true,
+		},
+		{
+			name: "repeated label is rejected with error on replace",
+			opts: []Option{WithErrorOnReplace()},
+			in:   []string{"namespace", "ns1", "namespace", "evil"},
+			fail: true,
+		},
+		{
 			name: "label is added in sorted position",
 			in:   []string{"__name__", "up", "zone", "a"},
 			want: []string{"__name__", "up", "namespace", "ns1", "zone", "a"},
@@ -290,6 +306,22 @@ func TestWriteV2(t *testing.T) {
 			name: "label is added at the end",
 			in:   []string{"__name__", "up"},
 			want: []string{"__name__", "up", "namespace", "ns1"},
+		},
+		{
+			name: "repeated label is rejected",
+			in:   []string{"__name__", "up", "namespace", "ns1", "namespace", "evil"},
+			fail: true,
+		},
+		{
+			name: "repeated label with the enforced value is rejected",
+			in:   []string{"__name__", "up", "namespace", "ns1", "namespace", "ns1"},
+			fail: true,
+		},
+		{
+			name: "repeated label is rejected with error on replace",
+			opts: []Option{WithErrorOnReplace()},
+			in:   []string{"namespace", "ns1", "namespace", "evil"},
+			fail: true,
 		},
 		{
 			name: "label is added in sorted position",
