@@ -671,6 +671,70 @@ func TestRules(t *testing.T) {
 	}
 }
 
+func TestRulesPagination(t *testing.T) {
+	const page = `{"status":"success","data":{"groups":[{"name":"%[1]s","file":"rules.yml","rules":[{"name":"metric","query":"0","labels":{"namespace":"%[1]s"},"health":"ok","type":"recording"}],"interval":10}]%[2]s}}`
+
+	// The upstream returns one group per page.
+	m := newMockUpstream(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Query().Get("group_next_token") == "token2" {
+			fmt.Fprintf(w, page, "ns2", "")
+			return
+		}
+		fmt.Fprintf(w, page, "ns1", `,"groupNextToken":"token2"`)
+	}))
+	defer m.Close()
+
+	r, err := NewRoutes(m.url, proxyLabel, HTTPFormEnforcer{ParameterName: proxyLabel})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	for _, tc := range []struct {
+		token     string
+		expGroups int
+		expToken  string
+	}{
+		// No group matches on the first page, but the client needs the token to
+		// get the next one.
+		{token: "", expGroups: 0, expToken: "token2"},
+		{token: "token2", expGroups: 1, expToken: ""},
+	} {
+		t.Run(fmt.Sprintf("token=%q", tc.token), func(t *testing.T) {
+			q := url.Values{proxyLabel: {"ns2"}, "group_limit": {"1"}}
+			if tc.token != "" {
+				q.Set("group_next_token", tc.token)
+			}
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest("GET", "http://prometheus.example.com/api/v1/rules?"+q.Encode(), nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("expected status code %d, got %d", http.StatusOK, w.Code)
+			}
+
+			var got struct {
+				Data struct {
+					Groups         []json.RawMessage `json:"groups"`
+					GroupNextToken *string           `json:"groupNextToken"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if len(got.Data.Groups) != tc.expGroups {
+				t.Fatalf("expected %d groups, got %d", tc.expGroups, len(got.Data.Groups))
+			}
+
+			switch {
+			case tc.expToken == "" && got.Data.GroupNextToken != nil:
+				t.Fatalf("expected no groupNextToken, got %q", *got.Data.GroupNextToken)
+			case tc.expToken != "" && (got.Data.GroupNextToken == nil || *got.Data.GroupNextToken != tc.expToken):
+				t.Fatalf("expected groupNextToken %q, got body: %s", tc.expToken, w.Body)
+			}
+		})
+	}
+}
+
 func TestAlerts(t *testing.T) {
 	for _, tc := range []struct {
 		labelv   []string

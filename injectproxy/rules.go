@@ -67,7 +67,8 @@ func getAPIResponse(resp *http.Response) (*apiResponse, error) {
 }
 
 type rulesData struct {
-	RuleGroups []*ruleGroup `json:"groups"`
+	RuleGroups     []*ruleGroup `json:"groups"`
+	GroupNextToken string       `json:"groupNextToken,omitempty"`
 }
 
 type ruleGroup struct {
@@ -277,7 +278,7 @@ func (r *routes) filterRules(lvalues []string, req *http.Request, resp *apiRespo
 		}
 	}
 
-	return &rulesData{RuleGroups: filtered}, nil
+	return &rulesData{RuleGroups: filtered, GroupNextToken: rgs.GroupNextToken}, nil
 }
 
 func (r *routes) filterAlerts(lvalues []string, _ *http.Request, resp *apiResponse) (any, error) {
