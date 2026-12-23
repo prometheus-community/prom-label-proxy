@@ -4,6 +4,7 @@
 * [BUGFIX] Return a 400 error instead of an empty 200 response when a `match[]` parameter in the POST body of the `/api/v1/series` and `/api/v1/labels` endpoints can't be parsed.
 * [BUGFIX] Return the `groupNextToken` field in the `/api/v1/rules` response so that clients using the `group_limit` parameter get all rule groups.
 * [BUGFIX] Fix a data race on the label values when more than one `-label-value` flag is set. Concurrent requests sorted the shared list in place. #458
+* [BUGFIX] Return the `limit`, `evaluationTime` and `lastEvaluation` fields of the rule groups in the `/api/v1/rules` response.
 
 ## 0.16.2 / 2026-11-04
 
