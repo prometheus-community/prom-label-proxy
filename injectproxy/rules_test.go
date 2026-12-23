@@ -83,7 +83,10 @@ func validRulesWithLabelMatchers(exp ...string) http.Handler {
             "lastEvaluation": "2024-04-29T14:23:52.403557247+02:00"
           }
         ],
-        "interval": 10
+        "interval": 10,
+        "limit": 100,
+        "evaluationTime": 0.000519,
+        "lastEvaluation": "2024-04-29T14:23:52.403557247+02:00"
       }
     ]
   }
@@ -214,7 +217,10 @@ func validRules() http.Handler {
             "lastEvaluation": "2024-04-29T14:23:53.903557247+02:00"
           }
         ],
-        "interval": 10
+        "interval": 10,
+        "limit": 100,
+        "evaluationTime": 0.000519,
+        "lastEvaluation": "2024-04-29T14:23:52.403557247+02:00"
       },
       {
         "name": "group1",
@@ -247,7 +253,10 @@ func validRules() http.Handler {
             "lastEvaluation": "2024-04-29T14:23:52.503557247+02:00"
           }
         ],
-        "interval": 10
+        "interval": 10,
+        "limit": 100,
+        "evaluationTime": 0.000519,
+        "lastEvaluation": "2024-04-29T14:23:52.403557247+02:00"
       },
       {
         "name": "group2",
@@ -342,7 +351,10 @@ func validRules() http.Handler {
             "lastEvaluation": "2024-04-29T14:23:52.903557247+02:00"
           }
         ],
-        "interval": 10
+        "interval": 10,
+        "limit": 100,
+        "evaluationTime": 0.000519,
+        "lastEvaluation": "2024-04-29T14:23:52.403557247+02:00"
       },
       {
         "name": "group3",
@@ -419,7 +431,10 @@ func validRules() http.Handler {
             "lastEvaluation": "2024-04-29T14:23:52.903557247+02:00"
           }
         ],
-        "interval": 10
+        "interval": 10,
+        "limit": 100,
+        "evaluationTime": 0.000519,
+        "lastEvaluation": "2024-04-29T14:23:52.403557247+02:00"
       }
     ]
   }
