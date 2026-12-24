@@ -63,6 +63,7 @@ type options struct {
 	upstreamClientKeyFile    string
 	upstreamServerName       string
 	enableLabelAPIs          bool
+	enableWriteAPI           bool
 	passthroughPaths         []string
 	insecureSkipVerify       bool
 	errorOnReplace           bool
@@ -120,6 +121,15 @@ func WithUpstreamServerName(name string) Option {
 func WithEnabledLabelsAPI() Option {
 	return optionFunc(func(o *options) {
 		o.enableLabelAPIs = true
+	})
+}
+
+// WithEnabledWriteAPI enables proxying of the Prometheus remote write endpoint
+// (/api/v1/write). The enforced label is injected into every series of the
+// request. If false, the endpoint isn't served.
+func WithEnabledWriteAPI() Option {
+	return optionFunc(func(o *options) {
+		o.enableWriteAPI = true
 	})
 }
 
@@ -412,6 +422,10 @@ func NewRoutes(upstream *url.URL, label string, extractLabeler ExtractLabeler, o
 		rulesWithActiveAlerts: opt.rulesWithActiveAlerts,
 		parserOpts:            opt.parserOptions,
 	}
+	if opt.enableWriteAPI && opt.regexMatch {
+		return nil, errors.New("the remote write endpoint can't be enabled together with regex matching of the label value")
+	}
+
 	mux := newStrictMux(newInstrumentedMux(http.NewServeMux(), opt.registerer))
 
 	errs := merrors.New(
@@ -436,6 +450,10 @@ func NewRoutes(upstream *url.URL, label string, extractLabeler ExtractLabeler, o
 			// This is fine though as we don't care about name for matcher injector.
 			mux.Handle("/api/v1/label/", r.el.ExtractLabel(enforceMethods(r.matcher, "GET"))),
 		)
+	}
+
+	if opt.enableWriteAPI {
+		errs.Add(mux.Handle("/api/v1/write", r.el.ExtractLabel(enforceMethods(assertSingleLabelValue(r.write), "POST"))))
 	}
 
 	errs.Add(
