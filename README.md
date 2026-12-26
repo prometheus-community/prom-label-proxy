@@ -257,6 +257,27 @@ The proxy ensures the following:
 
 :rotating_light: `prom-label-proxy` doesn't support multiple label values for the Silences endpoints :rotating_light:
 
+### Authenticating to the upstream
+
+If the upstream requires authentication, `prom-label-proxy` can send credentials with every proxied request:
+
+```bash
+# HTTP basic auth, the password is read from a file.
+prom-label-proxy \
+   -label namespace \
+   -upstream https://prometheus.example.com \
+   -upstream-basic-auth-username proxy \
+   -upstream-basic-auth-password-file /etc/prom-label-proxy/password
+
+# Bearer token, read from a file.
+prom-label-proxy \
+   -label namespace \
+   -upstream https://prometheus.example.com \
+   -upstream-bearer-token-file /var/run/secrets/token
+```
+
+The basic auth flags and `-upstream-bearer-token-file` are mutually exclusive. The files must exist and be non-empty at startup, and they are re-read when they change so that rotated credentials are used without restarting the proxy. Any `Authorization` header sent by the client is replaced by the configured credentials. If the file can't be read later on, the request fails with a bad gateway error.
+
 ## Example use
 
 The concrete setup being shipped in OpenShift starting with 4.0: the proxy is configured to work with the label-key: namespace. In order to ensure that this is secure is it paired with the [kube-rbac-proxy](https://github.com/brancz/kube-rbac-proxy) and its URL rewrite functionality, meaning first ServiceAccount token authentication is performed, and then the kube-rbac-proxy authorization to see whether the requesting entity is allowed to retrieve the metrics for the requested namespace. The RBAC role we chose to authorize against is the same as the Kubernetes Resource Metrics API, the reasoning being, if an entity can `kubectl top pod` in a namespace, it can see cAdvisor metrics (container_memory_rss, container_cpu_usage_seconds_total, etc.).

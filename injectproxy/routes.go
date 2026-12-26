@@ -45,9 +45,12 @@ const (
 
 type routes struct {
 	upstream *url.URL
-	handler  http.Handler
-	label    string
-	el       ExtractLabeler
+	// transport is used for every request sent to the upstream, including
+	// the ones the proxy makes on its own (e.g. the silence pre-check).
+	transport http.RoundTripper
+	handler   http.Handler
+	label     string
+	el        ExtractLabeler
 
 	mux                   http.Handler
 	modifiers             map[string]func(*http.Response) error
@@ -73,6 +76,10 @@ type options struct {
 	parserOptions            parser.Options
 	rewriteHostHeader        string
 	httpTimeout              time.Duration
+
+	upstreamBasicAuthUsername     string
+	upstreamBasicAuthPasswordFile string
+	upstreamBearerTokenFile       string
 }
 
 type Option interface {
@@ -188,6 +195,27 @@ func WithPromqlBinopFillModifiers() Option {
 func WithRewriteHostHeader(host string) Option {
 	return optionFunc(func(o *options) {
 		o.rewriteHostHeader = host
+	})
+}
+
+// WithUpstreamBasicAuth configures the proxy to authenticate to the upstream
+// with HTTP basic auth. The password is read from passwordFile and re-read when
+// the file changes. Any Authorization header sent by the client is replaced.
+// It is mutually exclusive with WithUpstreamBearerTokenFile.
+func WithUpstreamBasicAuth(username, passwordFile string) Option {
+	return optionFunc(func(o *options) {
+		o.upstreamBasicAuthUsername = username
+		o.upstreamBasicAuthPasswordFile = passwordFile
+	})
+}
+
+// WithUpstreamBearerTokenFile configures the proxy to authenticate to the
+// upstream with the bearer token stored in the given file. The token is re-read
+// when the file changes. Any Authorization header sent by the client is
+// replaced. It is mutually exclusive with WithUpstreamBasicAuth.
+func WithUpstreamBearerTokenFile(file string) Option {
+	return optionFunc(func(o *options) {
+		o.upstreamBearerTokenFile = file
 	})
 }
 
@@ -537,7 +565,16 @@ func NewRoutes(upstream *url.URL, label string, extractLabeler ExtractLabeler, o
 		transport.TLSClientConfig.Certificates = []tls.Certificate{cert}
 	}
 
-	proxy.Transport = transport
+	auth, err := newUpstreamAuth(&opt)
+	if err != nil {
+		return nil, err
+	}
+	var rt http.RoundTripper = transport
+	if auth != nil {
+		rt = &authRoundTripper{auth: auth, next: transport}
+	}
+	proxy.Transport = rt
+	r.transport = rt
 	proxy.ModifyResponse = r.ModifyResponse
 	proxy.ErrorHandler = r.errorHandler
 	proxy.ErrorLog = slog.NewLogLogger(slog.Default().Handler(), slog.LevelError)
