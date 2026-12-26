@@ -71,6 +71,9 @@ func main() {
 		upstreamClientCert              string
 		upstreamClientKey               string
 		upstreamServerName              string
+		upstreamBasicAuthUsername       string
+		upstreamBasicAuthPasswordFile   string
+		upstreamBearerTokenFile         string
 		queryParam                      string
 		headerName                      string
 		label                           string
@@ -102,6 +105,9 @@ func main() {
 	flagset.StringVar(&upstreamClientCert, "upstream-client-cert", "", "The client certificate file to present for mutual TLS with the upstream. Requires -upstream-client-key.")
 	flagset.StringVar(&upstreamClientKey, "upstream-client-key", "", "The client key file to present for mutual TLS with the upstream. Requires -upstream-client-cert.")
 	flagset.StringVar(&upstreamServerName, "upstream-server-name", "", "The server name used to verify the upstream's TLS certificate. Useful when the upstream URL host does not match the certificate.")
+	flagset.StringVar(&upstreamBasicAuthUsername, "upstream-basic-auth-username", "", "The username for HTTP basic auth against the upstream. Requires -upstream-basic-auth-password-file and is mutually exclusive with -upstream-bearer-token-file.")
+	flagset.StringVar(&upstreamBasicAuthPasswordFile, "upstream-basic-auth-password-file", "", "File containing the password for HTTP basic auth against the upstream. The file is re-read when it changes. Requires -upstream-basic-auth-username.")
+	flagset.StringVar(&upstreamBearerTokenFile, "upstream-bearer-token-file", "", "File containing the bearer token to send to the upstream. The file is re-read when it changes. Mutually exclusive with the -upstream-basic-auth-* flags.")
 	flagset.StringVar(&label, "label", "", "The label name to enforce in all proxied PromQL queries.")
 	flagset.Var(&labelValues, "label-value", "A fixed label value to enforce in all proxied PromQL queries. At most one of -query-param, -header-name and -label-value should be given. It can be repeated in which case the proxy will enforce the union of values.")
 	flagset.BoolVar(&enableLabelAPIs, "enable-label-apis", false, "When specified proxy allows to inject label to label APIs like /api/v1/labels and /api/v1/label/<name>/values. "+
@@ -205,6 +211,20 @@ func main() {
 
 	if upstreamServerName != "" {
 		opts = append(opts, injectproxy.WithUpstreamServerName(upstreamServerName))
+	}
+
+	if upstreamBasicAuthUsername != "" || upstreamBasicAuthPasswordFile != "" {
+		if upstreamBearerTokenFile != "" {
+			fatal("-upstream-bearer-token-file cannot be combined with -upstream-basic-auth-username or -upstream-basic-auth-password-file")
+		}
+		if upstreamBasicAuthUsername == "" || upstreamBasicAuthPasswordFile == "" {
+			fatal("both -upstream-basic-auth-username and -upstream-basic-auth-password-file must be set")
+		}
+		opts = append(opts, injectproxy.WithUpstreamBasicAuth(upstreamBasicAuthUsername, upstreamBasicAuthPasswordFile))
+	}
+
+	if upstreamBearerTokenFile != "" {
+		opts = append(opts, injectproxy.WithUpstreamBearerTokenFile(upstreamBearerTokenFile))
 	}
 
 	if enableLabelAPIs {

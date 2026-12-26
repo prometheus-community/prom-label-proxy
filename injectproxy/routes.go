@@ -73,6 +73,10 @@ type options struct {
 	parserOptions            parser.Options
 	rewriteHostHeader        string
 	httpTimeout              time.Duration
+
+	upstreamBasicAuthUsername     string
+	upstreamBasicAuthPasswordFile string
+	upstreamBearerTokenFile       string
 }
 
 type Option interface {
@@ -188,6 +192,27 @@ func WithPromqlBinopFillModifiers() Option {
 func WithRewriteHostHeader(host string) Option {
 	return optionFunc(func(o *options) {
 		o.rewriteHostHeader = host
+	})
+}
+
+// WithUpstreamBasicAuth configures the proxy to authenticate to the upstream
+// with HTTP basic auth. The password is read from passwordFile and re-read when
+// the file changes. Any Authorization header sent by the client is replaced.
+// It is mutually exclusive with WithUpstreamBearerTokenFile.
+func WithUpstreamBasicAuth(username, passwordFile string) Option {
+	return optionFunc(func(o *options) {
+		o.upstreamBasicAuthUsername = username
+		o.upstreamBasicAuthPasswordFile = passwordFile
+	})
+}
+
+// WithUpstreamBearerTokenFile configures the proxy to authenticate to the
+// upstream with the bearer token stored in the given file. The token is re-read
+// when the file changes. Any Authorization header sent by the client is
+// replaced. It is mutually exclusive with WithUpstreamBasicAuth.
+func WithUpstreamBearerTokenFile(file string) Option {
+	return optionFunc(func(o *options) {
+		o.upstreamBearerTokenFile = file
 	})
 }
 
@@ -537,7 +562,15 @@ func NewRoutes(upstream *url.URL, label string, extractLabeler ExtractLabeler, o
 		transport.TLSClientConfig.Certificates = []tls.Certificate{cert}
 	}
 
-	proxy.Transport = transport
+	auth, err := newUpstreamAuth(&opt)
+	if err != nil {
+		return nil, err
+	}
+	if auth != nil {
+		proxy.Transport = &authRoundTripper{auth: auth, next: transport}
+	} else {
+		proxy.Transport = transport
+	}
 	proxy.ModifyResponse = r.ModifyResponse
 	proxy.ErrorHandler = r.errorHandler
 	proxy.ErrorLog = slog.NewLogLogger(slog.Default().Handler(), slog.LevelError)

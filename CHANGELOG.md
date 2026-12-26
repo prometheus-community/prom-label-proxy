@@ -1,5 +1,6 @@
 ## Unreleased
 
+* [FEATURE] Add the `-upstream-basic-auth-username`, `-upstream-basic-auth-password-file` and `-upstream-bearer-token-file` flags to authenticate to the upstream. The credentials are read from files, picked up again when the files change, and replace any `Authorization` header sent by the client.
 * [CHANGE] Arithmetic for durations and extended range selectors in PromQL expressions are now always enabled with no way to disable them (matching with Prometheus >= v3.16.0). The `-enable-promql-duration-expression-parsing` and `-enable-promql-extended-range-selectors` flags are deprecated and will be removed in a future version. #454
 * [BUGFIX] Return a 400 error instead of an empty 200 response when a `match[]` parameter in the POST body of the `/api/v1/series` and `/api/v1/labels` endpoints can't be parsed.
 * [BUGFIX] Return the `groupNextToken` field in the `/api/v1/rules` response so that clients using the `group_limit` parameter get all rule groups.
