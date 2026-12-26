@@ -913,12 +913,19 @@ func TestEnforceWithErrOnReplace(t *testing.T) {
 			enforcedMatcher: mustNewMatcher(labels.MatchRegexp, "job", "foo.*"),
 			stcs: []subTestCase{
 				{
-					// In theory, it should translate to
-					// `up{job!="foo",job=~"foo.*"}` but the enforcer can't
-					// understand (yet) that both matchers are compatible.
 					`job!="foo"`,
-					``,
-					true,
+					`up{job!="foo",job=~"foo.*"}`,
+					false,
+				},
+				{
+					`job!="bar"`,
+					`up{job!="bar",job=~"foo.*"}`,
+					false,
+				},
+				{
+					`job!=""`,
+					`up{job!="",job=~"foo.*"}`,
+					false,
 				},
 				{
 					`job=""`,
@@ -936,20 +943,37 @@ func TestEnforceWithErrOnReplace(t *testing.T) {
 					false,
 				},
 				{
-					// In theory, it should translate to
-					// `up{job=~"foo",job=~"foo.*"}` but the enforcer can't
-					// understand (yet) that both matchers are compatible.
 					`job=~"foo"`,
+					`up{job=~"foo",job=~"foo.*"}`,
+					false,
+				},
+				{
+					`job=~"bar|foobar"`,
+					`up{job=~"bar|foobar",job=~"foo.*"}`,
+					false,
+				},
+				{
+					`job=~"bar"`,
 					``,
 					true,
 				},
 				{
 					// In theory, it should translate to
-					// `up{job!~"foo",job=~"foo.*"}` but the enforcer can't
+					// `up{job=~"fo.+",job=~"foo.*"}` but the enforcer can't
 					// understand (yet) that both matchers are compatible.
-					`job!~"foo"`,
+					`job=~"fo.+"`,
 					``,
 					true,
+				},
+				{
+					`job!~"foo"`,
+					`up{job!~"foo",job=~"foo.*"}`,
+					false,
+				},
+				{
+					`job!~"bar|foobar"`,
+					`up{job!~"bar|foobar",job=~"foo.*"}`,
+					false,
 				},
 				{
 					`job!~"foo.*"`,

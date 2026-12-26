@@ -232,6 +232,17 @@ func (ms PromQLEnforcer) EnforceMatchers(targets []*labels.Matcher) ([]*labels.M
 
 			case labels.MatchRegexp:
 				frm, _ := labels.NewFastRegexMatcher(matcher.Value)
+				// When the enforced regexp can't be expanded to a list of
+				// strings (e.g. "foo.*"), rely on the values of the
+				// expression's matcher instead.
+				enforcedIsSet := frm != nil && len(frm.SetMatches()) > 0
+				var targetSetMatches []string
+				if !enforcedIsSet && target.Type != labels.MatchNotEqual {
+					tfrm, _ := labels.NewFastRegexMatcher(target.Value)
+					if tfrm != nil {
+						targetSetMatches = tfrm.SetMatches()
+					}
+				}
 				switch target.Type {
 				case labels.MatchEqual:
 					ok = matcher.Matches(target.Value)
@@ -242,12 +253,16 @@ func (ms PromQLEnforcer) EnforceMatchers(targets []*labels.Matcher) ([]*labels.M
 						}
 					}
 					ok = ok || (target.Value == "" && !matcher.Matches(""))
+					// The enforced regexp isn't a finite list of values
+					// so excluding a single value can still match.
+					ok = ok || (!enforcedIsSet && target.Value != "")
 				case labels.MatchRegexp:
 					if frm != nil {
 						if slices.ContainsFunc(frm.SetMatches(), target.Matches) {
 							ok = true
 						}
 					}
+					ok = ok || slices.ContainsFunc(targetSetMatches, matcher.Matches)
 				case labels.MatchNotRegexp:
 					if frm != nil {
 						if slices.ContainsFunc(frm.SetMatches(), target.Matches) {
@@ -255,6 +270,9 @@ func (ms PromQLEnforcer) EnforceMatchers(targets []*labels.Matcher) ([]*labels.M
 						}
 					}
 					ok = ok || (target.Value == "" && !matcher.Matches(""))
+					// The enforced regexp isn't a finite list of values
+					// so excluding a finite list of values can still match.
+					ok = ok || (target.Value != "" && len(targetSetMatches) > 0)
 				}
 
 			case labels.MatchNotRegexp:
