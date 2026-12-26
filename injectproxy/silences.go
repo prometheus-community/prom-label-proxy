@@ -202,10 +202,11 @@ func (r *routes) deleteSilence(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *routes) getSilenceByID(ctx context.Context, id string) (*models.GettableSilence, error) {
-	amc := client.New(
-		runtimeclient.New(r.upstream.Host, path.Join(r.upstream.Path, "/api/v2"), []string{r.upstream.Scheme}),
-		strfmt.Default,
-	)
+	rc := runtimeclient.New(r.upstream.Host, path.Join(r.upstream.Path, "/api/v2"), []string{r.upstream.Scheme})
+	// Use the same transport as the reverse proxy so that the TLS settings and
+	// the upstream credentials apply to this request too.
+	rc.Transport = r.transport
+	amc := client.New(rc, strfmt.Default)
 	params := silence.NewGetSilenceParams().WithContext(ctx)
 	params.SetSilenceID(strfmt.UUID(id))
 	sil, err := amc.Silence.GetSilence(params)

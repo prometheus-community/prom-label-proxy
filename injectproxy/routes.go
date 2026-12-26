@@ -45,9 +45,12 @@ const (
 
 type routes struct {
 	upstream *url.URL
-	handler  http.Handler
-	label    string
-	el       ExtractLabeler
+	// transport is used for every request sent to the upstream, including
+	// the ones the proxy makes on its own (e.g. the silence pre-check).
+	transport http.RoundTripper
+	handler   http.Handler
+	label     string
+	el        ExtractLabeler
 
 	mux                   http.Handler
 	modifiers             map[string]func(*http.Response) error
@@ -566,11 +569,12 @@ func NewRoutes(upstream *url.URL, label string, extractLabeler ExtractLabeler, o
 	if err != nil {
 		return nil, err
 	}
+	var rt http.RoundTripper = transport
 	if auth != nil {
-		proxy.Transport = &authRoundTripper{auth: auth, next: transport}
-	} else {
-		proxy.Transport = transport
+		rt = &authRoundTripper{auth: auth, next: transport}
 	}
+	proxy.Transport = rt
+	r.transport = rt
 	proxy.ModifyResponse = r.ModifyResponse
 	proxy.ErrorHandler = r.errorHandler
 	proxy.ErrorLog = slog.NewLogLogger(slog.Default().Handler(), slog.LevelError)

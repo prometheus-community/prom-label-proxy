@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -30,6 +31,23 @@ func writeSecret(t *testing.T, content string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+type lastAuth struct {
+	mtx sync.Mutex
+	v   string
+}
+
+func (l *lastAuth) set(v string) {
+	l.mtx.Lock()
+	defer l.mtx.Unlock()
+	l.v = v
+}
+
+func (l *lastAuth) get() string {
+	l.mtx.Lock()
+	defer l.mtx.Unlock()
+	return l.v
 }
 
 func doQuery(t *testing.T, r *routes, authz string) *http.Response {
@@ -44,9 +62,9 @@ func doQuery(t *testing.T, r *routes, authz string) *http.Response {
 }
 
 func TestUpstreamAuth(t *testing.T) {
-	var got string
+	var got lastAuth
 	m := newMockUpstream(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		got = req.Header.Get("Authorization")
+		got.set(req.Header.Get("Authorization"))
 		w.Write(okResponse)
 	}))
 	defer m.Close()
@@ -67,7 +85,7 @@ func TestUpstreamAuth(t *testing.T) {
 		{name: "bearer token replaces client header", opts: []Option{WithUpstreamBearerTokenFile(tokenFile)}, client: "Basic Zm9vOmJhcg==", want: "Bearer tok123"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got = ""
+			got.set("")
 			r, err := NewRoutes(m.url, proxyLabel, HTTPFormEnforcer{ParameterName: proxyLabel}, tc.opts...)
 			if err != nil {
 				t.Fatal(err)
@@ -77,17 +95,17 @@ func TestUpstreamAuth(t *testing.T) {
 				b, _ := io.ReadAll(resp.Body)
 				t.Fatalf("unexpected status %d: %s", resp.StatusCode, b)
 			}
-			if got != tc.want {
-				t.Errorf("Authorization = %q, want %q", got, tc.want)
+			if got.get() != tc.want {
+				t.Errorf("Authorization = %q, want %q", got.get(), tc.want)
 			}
 		})
 	}
 }
 
 func TestUpstreamAuthRotation(t *testing.T) {
-	var got string
+	var got lastAuth
 	m := newMockUpstream(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		got = req.Header.Get("Authorization")
+		got.set(req.Header.Get("Authorization"))
 		w.Write(okResponse)
 	}))
 	defer m.Close()
@@ -99,8 +117,8 @@ func TestUpstreamAuthRotation(t *testing.T) {
 	}
 
 	doQuery(t, r, "")
-	if got != "Bearer old" {
-		t.Fatalf("Authorization = %q, want %q", got, "Bearer old")
+	if got.get() != "Bearer old" {
+		t.Fatalf("Authorization = %q, want %q", got.get(), "Bearer old")
 	}
 
 	// Use a different size and modification time to be independent of the
@@ -114,13 +132,13 @@ func TestUpstreamAuthRotation(t *testing.T) {
 	}
 
 	doQuery(t, r, "")
-	if got != "Bearer rotated-token" {
-		t.Fatalf("Authorization = %q, want %q", got, "Bearer rotated-token")
+	if got.get() != "Bearer rotated-token" {
+		t.Fatalf("Authorization = %q, want %q", got.get(), "Bearer rotated-token")
 	}
 
 	// A file that disappears makes the request fail instead of being sent
 	// without credentials.
-	got = ""
+	got.set("")
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +146,8 @@ func TestUpstreamAuthRotation(t *testing.T) {
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusBadGateway)
 	}
-	if got != "" {
-		t.Errorf("request reached the upstream with Authorization %q", got)
+	if got.get() != "" {
+		t.Errorf("request reached the upstream with Authorization %q", got.get())
 	}
 }
 
@@ -138,7 +156,7 @@ func TestUpstreamAuthOptionErrors(t *testing.T) {
 	defer m.Close()
 
 	file := writeSecret(t, "x")
-	empty := writeSecret(t, " \n")
+	empty := writeSecret(t, "\r\n")
 
 	for name, opts := range map[string][]Option{
 		"basic auth and bearer token": {WithUpstreamBasicAuth("user", file), WithUpstreamBearerTokenFile(file)},
@@ -154,5 +172,81 @@ func TestUpstreamAuthOptionErrors(t *testing.T) {
 				t.Error("expected an error, got nil")
 			}
 		})
+	}
+}
+
+func TestFileSecretTrimsOnlyTrailingNewlines(t *testing.T) {
+	for _, tc := range []struct{ name, content, want string }{
+		{"plain", "abc", "abc"},
+		{"lf", "abc\n", "abc"},
+		{"crlf", "abc\r\n", "abc"},
+		{"keeps surrounding spaces", "  pass word  \n", "  pass word  "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := newFileSecret(writeSecret(t, tc.content))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("secret = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUpstreamAuthSilences(t *testing.T) {
+	const want = "Bearer tok123"
+	const id = "0c4a4a4b-6a5f-4e6d-8a5b-1f2d3c4b5a69"
+
+	var mtx sync.Mutex
+	var reqs []string // "METHOD path authorization"
+	m := newMockUpstream(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		authz := req.Header.Get("Authorization")
+		mtx.Lock()
+		reqs = append(reqs, req.Method+" "+req.URL.Path+" "+authz)
+		mtx.Unlock()
+		if authz != want {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method == http.MethodGet {
+			w.Write([]byte(`{"id":"` + id + `","status":{"state":"active"},"updatedAt":"2020-01-01T00:00:00.000Z","comment":"c","createdBy":"x","startsAt":"2020-01-01T00:00:00.000Z","endsAt":"2030-01-01T00:00:00.000Z","matchers":[{"name":"namespace","value":"test","isRegex":false,"isEqual":true}]}`))
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer m.Close()
+
+	r, err := NewRoutes(m.url, proxyLabel, HTTPFormEnforcer{ParameterName: proxyLabel}, WithUpstreamBearerTokenFile(writeSecret(t, "tok123\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "http://example.com/api/v2/silence/"+id+"?namespace=test", nil)
+	req.Header.Set("Authorization", "Bearer client")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body: %s", w.Code, w.Body.String())
+	}
+
+	mtx.Lock()
+	defer mtx.Unlock()
+	wantReqs := []string{
+		"GET /api/v2/silence/" + id + " " + want,
+		"DELETE /api/v2/silence/" + id + " " + want,
+	}
+	if len(reqs) != len(wantReqs) {
+		t.Fatalf("upstream requests = %q, want %q", reqs, wantReqs)
+	}
+	for i := range wantReqs {
+		if reqs[i] != wantReqs[i] {
+			t.Errorf("request %d = %q, want %q", i, reqs[i], wantReqs[i])
+		}
 	}
 }

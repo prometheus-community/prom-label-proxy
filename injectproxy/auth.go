@@ -60,7 +60,9 @@ func (s *fileSecret) get() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to read %q: %w", s.path, err)
 	}
-	v := strings.TrimSpace(string(b))
+	// Only drop the trailing newline that editors and tools append, so that
+	// intentional spaces in a password are kept.
+	v := strings.TrimRight(string(b), "\r\n")
 	if v == "" {
 		return "", fmt.Errorf("file %q is empty", s.path)
 	}
