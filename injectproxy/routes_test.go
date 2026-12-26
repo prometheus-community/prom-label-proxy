@@ -905,24 +905,24 @@ func TestQuery(t *testing.T) {
 		},
 		{
 			labelv:  []string{"default", ""},
-			name:    `One of the "namespace" parameters empty returns 200`,
-			expCode: http.StatusOK,
+			name:    `One of the "namespace" parameters empty and no "query" returns 400`,
+			expCode: http.StatusBadRequest,
 		},
 		{
 			labelv:  []string{"default", ""},
-			name:    `One of the "namespace" parameters empty returns 200 for POSTs`,
-			expCode: http.StatusOK,
+			name:    `One of the "namespace" parameters empty and no "query" returns 400 for POSTs`,
+			expCode: http.StatusBadRequest,
 			method:  http.MethodPost,
 		},
 		{
-			name:    `No "query" parameter returns 200 with empty body`,
+			name:    `No "query" parameter returns 400`,
 			labelv:  []string{"default"},
-			expCode: http.StatusOK,
+			expCode: http.StatusBadRequest,
 		},
 		{
-			name:    `No "query" parameter returns 200 with empty body for POSTs`,
+			name:    `No "query" parameter returns 400 for POSTs`,
 			labelv:  []string{"default"},
-			expCode: http.StatusOK,
+			expCode: http.StatusBadRequest,
 			method:  http.MethodPost,
 		},
 		{
@@ -980,8 +980,8 @@ func TestQuery(t *testing.T) {
 			labelv:           []string{"default"},
 			promQueryBody:    "up",
 			method:           http.MethodGet,
-			expCode:          http.StatusOK,
-			expPromQueryBody: ``, // We should finish request without forwarding. Form should not parse this value for GET.
+			expCode:          http.StatusBadRequest, // Form does not parse the body for GET, so no query is found.
+			expPromQueryBody: ``,                    // We should finish request without forwarding. Form should not parse this value for GET.
 		},
 		{
 			name:             `Query without a vector selector in POST body or query`,
@@ -1463,6 +1463,51 @@ func TestSeriesWithPostMatchersLocation(t *testing.T) {
 				t.Fatalf("expected body matchers %q, got %q", tc.expBody, gotBody)
 			}
 		})
+	}
+}
+
+func TestQueryWithoutQueryParameter(t *testing.T) {
+	for _, path := range []string{"query", "query_range", "query_exemplars"} {
+		for _, tc := range []struct {
+			name    string
+			method  string
+			body    string
+			expCode int
+			expHit  bool
+		}{
+			{name: "GET without query", method: http.MethodGet, expCode: http.StatusBadRequest},
+			{name: "POST without query", method: http.MethodPost, expCode: http.StatusBadRequest},
+			{name: "POST with query only in the body", method: http.MethodPost, body: "query=up", expCode: http.StatusOK, expHit: true},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				var hit bool
+				m := newMockUpstream(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					hit = true
+					w.Write(okResponse)
+				}))
+				defer m.Close()
+
+				r, err := NewRoutes(m.url, proxyLabel, HTTPFormEnforcer{ParameterName: proxyLabel})
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+
+				u := "http://prometheus.example.com/api/v1/" + path + "?" + url.Values{proxyLabel: {"default"}}.Encode()
+				req := httptest.NewRequest(tc.method, u, strings.NewReader(tc.body))
+				if tc.method == http.MethodPost {
+					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				}
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+
+				if w.Code != tc.expCode {
+					t.Fatalf("expected status code %d, got %d: %s", tc.expCode, w.Code, w.Body.String())
+				}
+				if hit != tc.expHit {
+					t.Fatalf("expected upstream hit %t, got %t", tc.expHit, hit)
+				}
+			})
+		}
 	}
 }
 

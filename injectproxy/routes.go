@@ -704,8 +704,10 @@ func (r *routes) query(w http.ResponseWriter, req *http.Request) {
 		req.ContentLength = int64(len(q))
 	}
 
-	// If no query was found, return early.
+	// Like Prometheus, reject requests without a query instead of
+	// answering with an empty 200.
 	if !found1 && !found2 {
+		prometheusAPIError(w, req, "the query parameter must be provided", http.StatusBadRequest)
 		return
 	}
 
