@@ -34,7 +34,10 @@
             "type": "alerting"
           }
         ],
-        "interval": 10
+        "interval": 10,
+        "limit": 0,
+        "evaluationTime": 0.000723,
+        "lastEvaluation": "2024-04-29T14:23:53.603557247+02:00"
       },
       {
         "name": "group2",

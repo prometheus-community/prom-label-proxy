@@ -76,6 +76,10 @@ type ruleGroup struct {
 	File     string  `json:"file"`
 	Rules    []rule  `json:"rules"`
 	Interval float64 `json:"interval"`
+	// Pointers, so that a field which the backend doesn't send isn't added with a zero value.
+	Limit          *int       `json:"limit,omitempty"`
+	EvaluationTime *float64   `json:"evaluationTime,omitempty"`
+	LastEvaluation *time.Time `json:"lastEvaluation,omitempty"`
 }
 
 type rule struct {
